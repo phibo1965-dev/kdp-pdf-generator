@@ -245,3 +245,14 @@ def generer(c, req, page_w, page_h, zone):
     for a in pol.avertissements:
         logger.warning(f"Pages de debut : {a}")
     return 4, pct, pol
+
+
+def interlude(c, pol, titre, phrase, page_h, x, w):
+    """Page d'interlude : titre de phase (police du titre, capitales), ornement, phrase."""
+    cx = x + w / 2
+    y = page_h * 0.58
+    if titre:
+        y = _centre(c, pol, pol.titre, titre.upper(), cx, y, 26, gras=True, larg_max=w * 0.85)
+        _ornement(c, cx, y + 6, w * 0.18)
+        y -= 30
+    _paragraphes(c, pol, pol.texte, phrase, cx, y, 16, w * 0.7)

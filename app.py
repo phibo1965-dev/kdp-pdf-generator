@@ -81,6 +81,9 @@ class PDFRequest(BaseModel):
     font_title: str = ""      # famille dans fonts/ (ex. CinzelDecorative) ; vide = NotoSerif
     font_text: str = ""       # vide = NotoSerif
     font_fallback: str = ""   # vide = NotoSans (langues non couvertes)
+    # --- Interludes (OBSIDIAN, 29 nov. 2026) : Livres R, une ligne par interlude
+    # "page|titre|phrase" -> recto texte + verso blanc AVANT le dessin numero page
+    interludes: str = ""
 
 
 # =============================================================================
@@ -123,6 +126,26 @@ def gouttiere_kdp(nb_pages: int) -> float:
     return 0.875
 
 
+def lire_interludes(texte: str, nb_img: int):
+    """'page|titre|phrase' par ligne (separateur de ligne : retour ou §).
+    Renvoie ({page: (titre, phrase)}, [avertissements])."""
+    res, avert = {}, []
+    for ligne in (texte or "").replace("\\n", "\n").replace("§", "\n").split("\n"):
+        ligne = ligne.strip()
+        if not ligne:
+            continue
+        parts = [p.strip() for p in ligne.split("|")]
+        if len(parts) != 3 or not parts[0].isdigit() or not parts[2]:
+            avert.append(f"interlude ignore (format) : {ligne[:40]!r}")
+            continue
+        p = int(parts[0])
+        if not 1 <= p <= nb_img:
+            avert.append(f"interlude ignore (page {p} hors 1-{nb_img})")
+            continue
+        res[p] = (parts[1], parts[2])
+    return res, avert
+
+
 def create_pdf(urls: List[str], request: PDFRequest):
     """Cree le PDF en telechargeant les images une a une (memoire basse).
     Renvoie (pdf_bytes, info)."""
@@ -145,7 +168,9 @@ def create_pdf(urls: List[str], request: PDFRequest):
         page_number = 1
         # ---- pages de debut v2 : 4 pages, polices integrees
         nb_img = len(urls)
-        nb_total = 4 + (2 * nb_img - 1 if request.recto_only else nb_img)
+        inter, avert_inter = lire_interludes(request.interludes, nb_img)
+        pages_inter = len(inter) * (2 if request.recto_only else 1)
+        nb_total = 4 + (2 * nb_img - 1 if request.recto_only else nb_img) + pages_inter
         g_v2 = gouttiere_kdp(nb_total) * inch
         ext_v2 = request.marge_ext_in * inch
         def zone(n):
@@ -158,14 +183,15 @@ def create_pdf(urls: List[str], request: PDFRequest):
         page_number += nb
         police_num = pol.texte["Regular"]
         info = {"pct": str(pct), "polices": pol.utilisees(),
-                "avert": " ; ".join(pol.avertissements)}
+                "avert": " ; ".join(pol.avertissements + avert_inter),
+                "interludes": str(len(inter))}
 
         # Images de coloriage
         nb_front = page_number - 1
         nb_img = len(urls)
         # premier dessin sur une page impaire (recto) : page blanche si besoin
         pad = 1 if (request.recto_only and page_number % 2 == 0) else 0
-        nb_pages = nb_front + pad + (2 * nb_img - 1 if request.recto_only else nb_img)
+        nb_pages = nb_front + pad + (2 * nb_img - 1 if request.recto_only else nb_img) + pages_inter
         gout = gouttiere_kdp(nb_pages) * inch
         ext = request.marge_ext_in * inch
         haut = request.marge_haut_in * inch
@@ -190,6 +216,19 @@ def create_pdf(urls: List[str], request: PDFRequest):
             lancer()
 
         for idx in range(nb_img):
+            # interlude avant le dessin idx + 1 : recto texte (sans numero) + verso blanc
+            if idx + 1 in inter:
+                if page_number % 2 == 1:
+                    zx, zw = gout, page_width - gout - ext
+                else:
+                    zx, zw = ext, page_width - gout - ext
+                titre_i, phrase_i = inter[idx + 1]
+                pages_debut.interlude(c, pol, titre_i, phrase_i, page_height, zx, zw)
+                c.showPage()
+                page_number += 1
+                if request.recto_only:
+                    c.showPage()
+                    page_number += 1
             logger.info(f"Traitement de l'image {idx + 1}/{nb_img}")
             data = futs.popleft().result()
             lancer()
@@ -275,7 +314,7 @@ async def root():
     """Endpoint racine - Informations sur l'API"""
     return {
         "service": "KDP PDF Generator",
-        "version": "3.9.0",
+        "version": "3.10.0",
         "status": "operational",
         "features": ["Pages de debut v2 multilingues", "Memoire basse", "Epaississement /thicken"],
         "formats_supported": list(KDP_FORMATS.keys()),
@@ -293,7 +332,7 @@ async def health_check():
     return {
         "status": "healthy",
         "service": "KDP PDF Generator",
-        "version": "3.9.0",
+        "version": "3.10.0",
         "formats_available": list(KDP_FORMATS.keys())
     }
 
@@ -362,6 +401,7 @@ async def generate_pdf(request: PDFRequest):
                 'X-PDF-Memoire-Max-Mo': str(memoire_max_mo()),
                 'X-PDF-Langue-Principale-Pct': info["pct"],
                 'X-PDF-Polices': info["polices"],
+                'X-PDF-Interludes': info["interludes"],
                 'X-PDF-Avertissements': info["avert"].encode("ascii", "replace").decode()[:900],
             }
         )
