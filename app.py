@@ -84,6 +84,8 @@ class PDFRequest(BaseModel):
     # --- Interludes (OBSIDIAN, 29 nov. 2026) : Livres R, une ligne par interlude
     # "page|titre|phrase" -> recto texte + verso blanc AVANT le dessin numero page
     interludes: str = ""
+    # --- Epigraphe (OBSIDIAN, 29 nov. 2026) : Livres S EPIGRAPHE, en tete de la page des avis
+    epigraph: str = ""
 
 
 # =============================================================================
@@ -170,7 +172,7 @@ def create_pdf(urls: List[str], request: PDFRequest):
         nb_img = len(urls)
         inter, avert_inter = lire_interludes(request.interludes, nb_img)
         pages_inter = len(inter) * (2 if request.recto_only else 1)
-        nb_total = 4 + (2 * nb_img - 1 if request.recto_only else nb_img) + pages_inter
+        nb_total = pages_debut.nb_pages(request) + (2 * nb_img - 1 if request.recto_only else nb_img) + pages_inter
         g_v2 = gouttiere_kdp(nb_total) * inch
         ext_v2 = request.marge_ext_in * inch
         def zone(n):
@@ -314,7 +316,7 @@ async def root():
     """Endpoint racine - Informations sur l'API"""
     return {
         "service": "KDP PDF Generator",
-        "version": "3.10.0",
+        "version": "3.11.0",
         "status": "operational",
         "features": ["Pages de debut v2 multilingues", "Memoire basse", "Epaississement /thicken"],
         "formats_supported": list(KDP_FORMATS.keys()),
@@ -332,7 +334,7 @@ async def health_check():
     return {
         "status": "healthy",
         "service": "KDP PDF Generator",
-        "version": "3.10.0",
+        "version": "3.11.0",
         "formats_available": list(KDP_FORMATS.keys())
     }
 
