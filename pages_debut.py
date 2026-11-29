@@ -1,13 +1,17 @@
-"""OBSIDIAN - pages de debut multilingues (v2, nov. 2026).
+"""OBSIDIAN - pages de debut multilingues (v3, 29 nov. 2026).
 
 Polices : fichiers .ttf dans le dossier fonts/ a cote de ce fichier.
 Une "famille" = un prefixe de fichier : NotoSerif -> fonts/NotoSerif-Regular.ttf
 (+ fonts/NotoSerif-Bold.ttf si present). Les polices sont integrees au PDF.
 
-Pages produites (4) :
-  1 (recto) titre      2 (verso) a propos + copyright + depot legal
-  3 (recto) "ce livre appartient a" + avis      4 (verso) page d'essai des couleurs
-=> le premier dessin tombe toujours en page 5 (recto).
+Pages produites : 4, ou 6 si la langue principale porte une "definition".
+  sans definition : 1 titre | 2 a propos + copyright | 3 epigraphe/appartient + avis | 4 essai
+  avec definition : 1 titre | 2 blanche | 3 definition | 4 a propos + copyright
+                    | 5 epigraphe/appartient + avis | 6 essai
+=> nombre pair : le premier dessin (ou interlude) tombe toujours sur un recto.
+Definition (TEXTES_PAGES, champ "definition") : ligne 1 = mot, ligne 2 = prononciation,
+puis paragraphes ; une ligne "---" = ornement. Epigraphe : champ epigraph de la requete
+(Livres S). La ligne "appartient a" n'est imprimee que si BELONGS est rempli.
 """
 import logging
 import re
@@ -146,8 +150,41 @@ def _mots(*textes):
     return sum(len(re.findall(r"\w+", t or "")) for t in textes)
 
 
+def nb_pages(req):
+    """Nombre de pages de debut (4 ou 6), connu avant de dessiner."""
+    L = req.langues or []
+    return 6 if L and (dict(L[0]).get("definition") or "").strip() else 4
+
+
+def _definition(c, pol, texte, cx, page_h, w):
+    lignes = [l.strip() for l in texte.replace("\\n", "\n").split("\n")]
+    while lignes and not lignes[0]:
+        lignes.pop(0)
+    mot = lignes.pop(0) if lignes else ""
+    pron = lignes.pop(0) if lignes else ""
+    y = page_h * 0.66
+    y = _centre(c, pol, pol.titre, mot, cx, y, 30, gras=True, larg_max=w * 0.85)
+    if pron:
+        y = _centre(c, pol, pol.texte, pron, cx, y - 2, 12, couleur=GREY, larg_max=w * 0.8)
+    y -= 16
+    for i, l in enumerate(lignes):
+        if not l:
+            continue
+        if l == "---":
+            y -= 6
+            _ornement(c, cx, y, w * 0.14)
+            y -= 30
+            continue
+        gris = i > 0 and l.startswith("From ")     # etymologie en gris
+        y = _centre(c, pol, pol.texte, l, cx, y, 10.5 if gris else 12.5,
+                    couleur=GREY if gris else black, larg_max=w * 0.72)
+        y -= 10
+    if y < 0.75 * inch:
+        pol.avertissements.append("page definition trop chargee")
+
+
 def generer(c, req, page_w, page_h, zone):
-    """Dessine les 4 pages. zone(page_number) -> (x, largeur) de la zone utile.
+    """Dessine les 4 ou 6 pages. zone(page_number) -> (x, largeur) de la zone utile.
     Renvoie (nb_pages, pct_mots_langue_principale, polices)."""
     pol = Polices(req.font_title, req.font_text, req.font_fallback)
     L = [dict(l) for l in (req.langues or [])]
@@ -176,8 +213,18 @@ def generer(c, req, page_w, page_h, zone):
     _centre(c, pol, pol.texte, req.author, cx, 2.0 * inch, 14)
     c.showPage()
 
-    # ---------- page 2 : a propos + copyright (verso)
-    x, w = zone(2); cx = x + w / 2
+    n = 1
+    definition = g(P, "definition").strip()
+    if definition:
+        # ---------- page 2 : blanche (verso) ; page 3 : definition (recto)
+        c.showPage()
+        x, w = zone(3); cx = x + w / 2
+        _definition(c, pol, definition, cx, page_h, w)
+        c.showPage()
+        n = 3
+
+    # ---------- a propos + copyright (verso)
+    x, w = zone(n + 1); cx = x + w / 2
     y = page_h - 2.2 * inch
     if g(P, "about"):
         y = _paragraphes(c, pol, pol.texte, g(P, "about"), cx, y, 11, w * 0.78)
@@ -191,18 +238,28 @@ def generer(c, req, page_w, page_h, zone):
         _centre(c, pol, pol.texte, droits, cx, y - 8, 7.5, couleur=GREY, larg_max=w * 0.85)
     c.showPage()
 
-    # ---------- page 3 : appartient a + avis (recto)
-    x, w = zone(3); cx = x + w / 2
+    # ---------- epigraphe et/ou appartient a + avis (recto)
+    x, w = zone(n + 2); cx = x + w / 2
     y = page_h - 1.5 * inch
-    y = _centre(c, pol, pol.titre, g(P, "belongs"), cx, y, 20, gras=True, larg_max=w * 0.9)
-    trad = sep.join(g(l, "belongs") for l in autres if g(l, "belongs"))
-    if trad:
-        y = _centre(c, pol, pol.texte, trad, cx, y - 2, 8, couleur=GREY, larg_max=w * 0.9)
-    c.setLineWidth(0.8)
-    for i in range(2):
-        yy = y - 0.55 * inch - i * 0.5 * inch
-        c.line(cx - w * 0.3, yy, cx + w * 0.3, yy)
-    y = y - 1.9 * inch
+    epi = (getattr(req, "epigraph", "") or "").strip()
+    if epi:
+        y = page_h - 2.0 * inch
+        # une phrase par ligne (pas de mot isole en fin de bloc)
+        epi_l = re.sub(r"([.!?])\s+", r"\1\n", epi)
+        y = _paragraphes(c, pol, pol.texte, epi_l, cx, y, 16, w * 0.85)
+        y -= 0.5 * inch
+    if g(P, "belongs"):
+        y = _centre(c, pol, pol.titre, g(P, "belongs"), cx, y, 20, gras=True, larg_max=w * 0.9)
+        trad = sep.join(g(l, "belongs") for l in autres if g(l, "belongs"))
+        if trad:
+            y = _centre(c, pol, pol.texte, trad, cx, y - 2, 8, couleur=GREY, larg_max=w * 0.9)
+        c.setLineWidth(0.8)
+        for i in range(2):
+            yy = y - 0.55 * inch - i * 0.5 * inch
+            c.line(cx - w * 0.3, yy, cx + w * 0.3, yy)
+        y = y - 1.9 * inch
+    else:
+        y -= 0.5 * inch
     _ornement(c, cx, y + 0.35 * inch, w * 0.12)
     y = _centre(c, pol, pol.titre, g(P, "notice_title"), cx, y, 15, gras=True)
     y = _paragraphes(c, pol, pol.texte, g(P, "notice"), cx, y - 4, 10.5, w * 0.8)
@@ -213,11 +270,11 @@ def generer(c, req, page_w, page_h, zone):
                         cx, y, 7.5, couleur=GREY, larg_max=w * 0.88)
             y -= 2
     if y < 0.75 * inch:
-        pol.avertissements.append("page 3 trop chargee : raccourcir les avis")
+        pol.avertissements.append("page des avis trop chargee : raccourcir les avis")
     c.showPage()
 
-    # ---------- page 4 : essai des couleurs (verso)
-    x, w = zone(4); cx = x + w / 2
+    # ---------- essai des couleurs (verso)
+    x, w = zone(n + 3); cx = x + w / 2
     y = page_h - 1.3 * inch
     y = _centre(c, pol, pol.titre, g(P, "test_title"), cx, y, 18, gras=True)
     trad = sep.join(g(l, "test_title") for l in autres if g(l, "test_title"))
@@ -237,14 +294,15 @@ def generer(c, req, page_w, page_h, zone):
 
     # ---------- part de la langue principale (regle KDP : > 50 %, 60 % conseille)
     champs = ("belongs", "notice_title", "notice", "test_title", "rights", "copyright", "about")
-    m_p = _mots(req.title, req.subtitle, *(g(P, k) for k in champs))
+    m_p = _mots(req.title, req.subtitle, definition, getattr(req, "epigraph", ""),
+                *(g(P, k) for k in champs))
     m_a = sum(_mots(*(g(l, k) for k in champs)) for l in autres)
     pct = round(100 * m_p / max(1, m_p + m_a), 1)
     if pct < 60:
         pol.avertissements.append(f"langue principale {pct} % des mots (< 60 %)")
     for a in pol.avertissements:
         logger.warning(f"Pages de debut : {a}")
-    return 4, pct, pol
+    return n + 3, pct, pol
 
 
 def interlude(c, pol, titre, phrase, page_h, x, w):
