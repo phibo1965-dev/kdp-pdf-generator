@@ -1,4 +1,4 @@
-"""OBSIDIAN - pages de debut multilingues (v3, 29 nov. 2026).
+"""OBSIDIAN - pages de debut multilingues (v4, 5 dec. 2026 : page 2 « seuil », page d'essai lunaire).
 
 Polices : fichiers .ttf dans le dossier fonts/ a cote de ce fichier.
 Une "famille" = un prefixe de fichier : NotoSerif -> fonts/NotoSerif-Regular.ttf
@@ -6,7 +6,7 @@ Une "famille" = un prefixe de fichier : NotoSerif -> fonts/NotoSerif-Regular.ttf
 
 Pages produites : 4, ou 6 si la langue principale porte une "definition".
   sans definition : 1 titre | 2 a propos + copyright | 3 epigraphe/appartient + avis | 4 essai
-  avec definition : 1 titre | 2 blanche | 3 definition | 4 a propos + copyright
+  avec definition : 1 titre | 2 seuil | 3 definition | 4 a propos + copyright
                     | 5 epigraphe/appartient + avis | 6 essai
 => nombre pair : le premier dessin (ou interlude) tombe toujours sur un recto.
 Definition (TEXTES_PAGES, champ "definition") : ligne 1 = mot, ligne 2 = prononciation,
@@ -150,6 +150,145 @@ def _mots(*textes):
     return sum(len(re.findall(r"\w+", t or "")) for t in textes)
 
 
+# ---------------------------------------------------------------- v4 (5 dec. 2026)
+# Textes de collection (anglais, valides par Philou le 5 dec. 2026). Surcharge possible par les
+# champs de la langue principale : threshold_title, ritual_title, ritual_text (lignes separees par \\n).
+SEUIL_TITRE = "THE THRESHOLD"
+SEUIL_LIGNES = ("I,", "crossed this threshold on", "under the", "What I bring into the dark:")
+PHASES_LIVRE = ((0.0, "New Moon"), (0.5, "First Quarter"), (1.0, "Full Moon"), (1.5, "Waning Moon"))
+RITUEL_TITRE = "BEFORE YOU BEGIN"
+RITUEL_TEXTE = ("Breathe three times. Lay your hand on the paper.\n"
+                "Ask: what light is ready to be born from your shadow?")
+ESSAI_LUNES = "TRY YOUR COLORS ON THE EIGHT FACES OF THE MOON"
+ESSAI_FEUTRES = "MARKER TEST"
+ESSAI_VERSO = "Then turn the sheet over: if the ink shows through, keep a blank page behind each design."
+NOMS_8 = ("New Moon", "Waxing Crescent", "First Quarter", "Waxing Gibbous",
+          "Full Moon", "Waning Gibbous", "Last Quarter", "Waning Crescent")
+TRAIT_PT = 1.44                       # 0,5 mm (trait mini de la collection : 0,40 mm)
+OMBRE = Color(0.894, 0.894, 0.894)    # gris tres clair : coloriable, phase lisible
+
+
+def _espace(c, pol, famille, texte, cx, y, taille, gras=False, esp=0.0):
+    """Ligne centree avec espacement des lettres (esp en points)."""
+    ps = pol.choisir(famille, texte, gras)
+    larg = pdfmetrics.stringWidth(texte, ps, taille) + esp * (len(texte) - 1)
+    t = c.beginText(cx - larg / 2, y)
+    t.setFont(ps, taille); t.setCharSpace(esp); t.textOut(texte); t.setCharSpace(0)
+    c.drawText(t)
+    return y - taille * 1.35
+
+
+def _lune(c, cx, cy, r, tour, ombre=OMBRE):
+    """Lune vectorielle. tour = fraction de cycle x 2 : 0 nouvelle, 0.5 premier quartier
+    (droite eclairee), 1 pleine, 1.5 dernier quartier."""
+    import math
+    phi = tour * math.pi
+    k = math.cos(phi)
+    croissante = phi <= math.pi
+    a = abs(k) * r
+    eclaire = not (abs(k - 1) < 1e-6)                # nouvelle lune : rien d'eclaire
+    pleine = abs(k + 1) < 1e-6
+    if not pleine:                                   # fond d'ombre, recouvert par la partie eclairee
+        c.setFillColor(ombre); c.circle(cx, cy, r, stroke=0, fill=1)
+    # terminateur : x = k*s (croissante) ou x = -k*s (decroissante) ; cote droit si signe > 0
+    droite_term = (k > 0) if croissante else (k < 0)
+    if eclaire and not pleine:
+        p = c.beginPath(); p.moveTo(cx, cy + r)
+        if croissante:
+            p.arcTo(cx - r, cy - r, cx + r, cy + r, startAng=90, extent=-180)
+        else:
+            p.arcTo(cx - r, cy - r, cx + r, cy + r, startAng=90, extent=180)
+        if a < 0.5:
+            p.lineTo(cx, cy + r)
+        else:
+            p.arcTo(cx - a, cy - r, cx + a, cy + r, startAng=270, extent=180 if droite_term else -180)
+        p.close()
+        c.setFillColor(Color(1, 1, 1)); c.drawPath(p, stroke=0, fill=1)
+        c.setLineWidth(TRAIT_PT)
+        if a < 0.5:
+            c.line(cx, cy - r, cx, cy + r)
+        else:
+            t = c.beginPath()
+            t.arc(cx - a, cy - r, cx + a, cy + r, startAng=270, extent=180 if droite_term else -180)
+            c.drawPath(t, stroke=1, fill=0)
+    c.setFillColor(black); c.setLineWidth(TRAIT_PT)
+    c.circle(cx, cy, r, stroke=1, fill=0)
+
+
+def page_seuil(c, pol, P, x, w, page_h, s):
+    """Page 2 : seuil a signer. s = echelle px(300 dpi) -> points."""
+    cx = x + w / 2
+    top = lambda px: page_h - px * s
+    _lune(c, cx, top(560), 110 * s, 0.3)
+    _espace(c, pol, pol.titre, (P.get("threshold_title") or SEUIL_TITRE), cx, top(780) - 80 * s, 110 * s,
+            gras=True, esp=12 * s)
+    _ornement(c, cx, top(960), 260 * s)
+    ps = pol.choisir(pol.texte, " ".join(SEUIL_LIGNES)); t = 60 * s
+    xg, xd = x + w * 0.10, x + w * 0.90
+    c.setLineWidth(0.8)
+    def ligne(y_px, debut, fin=""):
+        y = top(y_px) - t * 0.8
+        c.setFont(ps, t); c.drawString(xg, y, debut)
+        x1 = xg + pdfmetrics.stringWidth(debut, ps, t) + 8
+        x2 = xd - (pdfmetrics.stringWidth(fin, ps, t) + 4 if fin else 0)
+        c.line(x1, y - 2, x2, y - 2)
+        if fin:
+            c.drawString(x2 + 3, y, fin)
+    ligne(1180, SEUIL_LIGNES[0], ",")
+    ligne(1340, SEUIL_LIGNES[1])
+    c.setFont(ps, t); c.drawCentredString(cx, top(1520) - t * 0.8, SEUIL_LIGNES[2])
+    r = 85 * s; pas = min(400 * s, w * 0.24)
+    ps_l = pol.choisir(pol.secours, "Waning Moon")
+    for i, (tour, nom) in enumerate(PHASES_LIVRE):
+        lx = cx - 1.5 * pas + i * pas; ly = top(1790)
+        _lune(c, lx, ly, r, tour)
+        c.setFont(ps_l, 34 * s); c.drawCentredString(lx, ly - r - 34 * s - 26 * s, nom)
+        q = 40 * s; c.setLineWidth(1.0)
+        c.rect(lx - q / 2, ly - r - 110 * s - q, q, q, stroke=1, fill=0)
+    ligne(2240, SEUIL_LIGNES[3])
+    c.setLineWidth(0.8)
+    for y_px in (2400, 2530):
+        c.line(xg, top(y_px), xd, top(y_px))
+    _ornement(c, cx, top(2760), 140 * s)
+
+
+def page_essai_lunaire(c, pol, P, x, w, page_h, s, traductions=""):
+    """Page 6 : rituel + 8 phases de la lune + grandes cases de test des feutres."""
+    cx = x + w / 2
+    top = lambda px: page_h - px * s
+    _espace(c, pol, pol.titre, (P.get("ritual_title") or RITUEL_TITRE), cx, top(280) - 70 * s, 96 * s,
+            gras=True, esp=10 * s)
+    _ornement(c, cx, top(445), 260 * s)
+    texte = (P.get("ritual_text") or RITUEL_TEXTE).replace("\\n", "\n")
+    y = top(520) - 54 * s * 0.8
+    for l in texte.split("\n"):
+        y = _centre(c, pol, pol.texte, l.strip(), cx, y, 54 * s, larg_max=w * 0.95)
+    _espace(c, pol, pol.secours, ESSAI_LUNES, cx, top(790) - 30 * s, 38 * s, esp=4 * s)
+    r = 245 * s; pas = 545 * s
+    ps_l = pol.choisir(pol.secours, " ".join(NOMS_8))
+    for n, nom in enumerate(NOMS_8):
+        lx = cx - 1.5 * pas + (n % 4) * pas; ly = top(1150 if n < 4 else 1760)
+        _lune(c, lx, ly, r, n / 4)
+        c.setFont(ps_l, 34 * s); c.drawCentredString(lx, ly - r - 34 * s - 26 * s, nom)
+    _espace(c, pol, pol.secours, ESSAI_FEUTRES, cx, top(2180) - 30 * s, 38 * s, esp=4 * s)
+    if traductions:
+        _centre(c, pol, pol.texte, traductions, cx, top(2180) - 30 * s - 12, 7.5, couleur=GREY, larg_max=w * 0.9)
+    lw, hh, ec, n = 380 * s, 250 * s, 40 * s, 5
+    x0 = cx - (n * lw + (n - 1) * ec) / 2
+    c.setLineWidth(TRAIT_PT)
+    for rg in range(2):
+        y0 = top(2310 + rg * (250 + 40)) - hh
+        for i in range(n):
+            c.rect(x0 + i * (lw + ec), y0, lw, hh, stroke=1, fill=0)
+    _centre(c, pol, pol.texte, ESSAI_VERSO, cx, top(2925) - 40 * s * 0.8, 40 * s, larg_max=w * 0.98)
+    _ornement(c, cx, top(3060), 140 * s)
+
+
+def _echelle(w):
+    """px de la maquette (300 dpi, 8,5 in) -> points, reduite si la zone utile est plus etroite."""
+    return min(72 / 300, w * 0.97 / 2125)
+
+
 def nb_pages(req):
     """Nombre de pages de debut (4 ou 6), connu avant de dessiner."""
     L = req.langues or []
@@ -216,7 +355,9 @@ def generer(c, req, page_w, page_h, zone):
     n = 1
     definition = g(P, "definition").strip()
     if definition:
-        # ---------- page 2 : blanche (verso) ; page 3 : definition (recto)
+        # ---------- page 2 : seuil (verso) ; page 3 : definition (recto)
+        x, w = zone(2)
+        page_seuil(c, pol, P, x, w, page_h, _echelle(w))
         c.showPage()
         x, w = zone(3); cx = x + w / 2
         _definition(c, pol, definition, cx, page_h, w)
@@ -273,23 +414,10 @@ def generer(c, req, page_w, page_h, zone):
         pol.avertissements.append("page des avis trop chargee : raccourcir les avis")
     c.showPage()
 
-    # ---------- essai des couleurs (verso)
-    x, w = zone(n + 3); cx = x + w / 2
-    y = page_h - 1.3 * inch
-    y = _centre(c, pol, pol.titre, g(P, "test_title"), cx, y, 18, gras=True)
+    # ---------- essai des couleurs (verso) : rituel + phases de la lune (v4)
+    x, w = zone(n + 3)
     trad = sep.join(g(l, "test_title") for l in autres if g(l, "test_title"))
-    if trad:
-        y = _centre(c, pol, pol.texte, trad, cx, y - 2, 8, couleur=GREY, larg_max=w * 0.9)
-    cols, rows, gap = 5, 7, 0.18 * inch
-    top, bottom = y - 0.3 * inch, 1.0 * inch
-    cell_w = (w * 0.86 - gap * (cols - 1)) / cols
-    cell_h = (top - bottom - gap * (rows - 1)) / rows
-    x0 = cx - (cell_w * cols + gap * (cols - 1)) / 2
-    c.setLineWidth(1.0)
-    for r in range(rows):
-        for k in range(cols):
-            c.roundRect(x0 + k * (cell_w + gap), top - (r + 1) * cell_h - r * gap,
-                        cell_w, cell_h, 6, stroke=1, fill=0)
+    page_essai_lunaire(c, pol, P, x, w, page_h, _echelle(w), trad)
     c.showPage()
 
     # ---------- part de la langue principale (regle KDP : > 50 %, 60 % conseille)

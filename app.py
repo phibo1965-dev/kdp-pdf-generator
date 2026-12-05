@@ -316,7 +316,7 @@ async def root():
     """Endpoint racine - Informations sur l'API"""
     return {
         "service": "KDP PDF Generator",
-        "version": "3.11.0",
+        "version": "3.12.0",
         "status": "operational",
         "features": ["Pages de debut v2 multilingues", "Memoire basse", "Epaississement /thicken"],
         "formats_supported": list(KDP_FORMATS.keys()),
@@ -334,7 +334,7 @@ async def health_check():
     return {
         "status": "healthy",
         "service": "KDP PDF Generator",
-        "version": "3.11.0",
+        "version": "3.12.0",
         "formats_available": list(KDP_FORMATS.keys())
     }
 
